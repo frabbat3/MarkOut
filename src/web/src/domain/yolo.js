@@ -17,6 +17,24 @@ function tensorPool() {
   return _tensorPool;
 }
 
+// Canvas di letterbox riutilizzato tra le pagine: crearlo ogni volta
+// significava allocare (e poi far raccogliere) una bitmap 1024² per pagina.
+// Il riuso è sicuro per lo stesso motivo del tensor pool: una pagina alla
+// volta, in modo sincrono.
+let _letterboxCanvas = null;
+
+function letterboxCanvas() {
+  if (!_letterboxCanvas || _letterboxCanvas.width !== MODEL_SIZE) {
+    _letterboxCanvas = document.createElement('canvas');
+    _letterboxCanvas.width = MODEL_SIZE;
+    _letterboxCanvas.height = MODEL_SIZE;
+    const ctx = _letterboxCanvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#727272';
+    ctx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
+  }
+  return _letterboxCanvas;
+}
+
 /**
  * Preprocessa un canvas per l'inferenza YOLO:
  * - Ridimensiona mantenendo aspect ratio (letterbox)
@@ -33,9 +51,11 @@ export function preprocessYOLO(canvas) {
   const padX = Math.round((MODEL_SIZE - nw) / 2);
   const padY = Math.round((MODEL_SIZE - nh) / 2);
 
-  const lb = document.createElement('canvas');
-  lb.width = MODEL_SIZE; lb.height = MODEL_SIZE;
+  const lb = letterboxCanvas();
   const ctx = lb.getContext('2d');
+  // Sfondo letterbox + immagine nella finestra centrale. Il fill copre
+  // tutto il canvas: i pixel dell'immagine precedente (pagina con aspect
+  // diverso) non devono restare visibili sotto la nuova.
   ctx.fillStyle = '#727272';
   ctx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
   ctx.drawImage(canvas, padX, padY, nw, nh);

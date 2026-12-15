@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 # Se node_modules non esiste, installa le dipendenze
 if [ ! -d "node_modules" ]; then
-  echo "📦 Installazione dipendenze..."
+  echo "📦 Installing dependencies..."
   npm install
 fi
 
@@ -14,27 +14,27 @@ DEBUG_FLAG="${2:-}"
 
 if [ "$DEBUG_FLAG" = "--debug" ] || [ "$DEBUG_FLAG" = "debug" ]; then
   export VITE_DEBUG=true
-  echo "🐞 Modalità debug ATTIVATA"
+  echo "🐞 DEBUG mode ON"
 fi
 
 case "$MODE" in
   dev)
-    echo "🚀 Avvio server di sviluppo MarkOut..."
+    echo "🚀 Starting MarkOut dev server..."
     npm run dev -- --port 8080 --host
     ;;
   preview)
-    echo "🚀 Avvio server di preview (produzione)..."
+    echo "🚀 Starting preview server (production)..."
     npm run preview -- --port 8080 --host
     ;;
   build)
-    echo "🏗️  Build di produzione..."
+    echo "🏗️  Production build..."
     npm run build
-    echo "🚀 Avvio server di preview..."
+    echo "🚀 Starting preview server..."
     npm run preview -- --port 8080 --host
     ;;
   *)
-    echo "❌ Modalità sconosciuta: $MODE"
-    echo "Usa: start.sh [dev|preview|build] [debug|--debug]"
+    echo "❌ Unknown mode: $MODE"
+    echo "Usage: start.sh [dev|preview|build] [debug|--debug]"
     exit 1
     ;;
 esac

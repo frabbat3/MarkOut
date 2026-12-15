@@ -47,9 +47,8 @@ export function renderPageToCanvas(pdf, pageNum) {
     const scaled = page.getViewport({ scale: zoom });
     canvas.width = Math.round(scaled.width);
     canvas.height = Math.round(scaled.height);
-    const ctx = canvas.getContext('2d');
-
-    return page.render({ canvasContext: ctx, viewport: scaled }).promise.then(() => {
+    // pdf.js 6: si passa il canvas (canvasContext è legacy).
+    return page.render({ canvas, viewport: scaled }).promise.then(() => {
       page.cleanup();
       return canvas;
     });

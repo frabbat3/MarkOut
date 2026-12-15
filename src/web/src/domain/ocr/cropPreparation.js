@@ -15,6 +15,11 @@
  *      niente errori al seam. Se non esiste una colonna bianca adatta,
  *      fallback allo split storico a 2 metà con overlap (OCR_OVERLAP).
  *      Fino a 1600px → 2 segmenti, oltre → 3.
+ *
+ * NOTA (costo): la preparazione lavora pixel per pixel in JS, quindi è
+ * importante che i crop non vengano preparati due volte. Il canvas di RIGA
+ * è condiviso tra i frammenti dello stesso item ed è preparato una sola
+ * volta dal servizio OCR (cache WeakMap in ocrService).
  */
 import { MAX_OCR_WIDTH, MIN_OCR_HEIGHT, OCR_OVERLAP } from '../../config/pipeline.js';
 
@@ -52,41 +57,57 @@ function percentileFromHist(hist, total, q) {
  * Neutro rispetto alla lingua; rimuove la tinta dell'evidenziatore
  * (giallo/rosa/arancio/...) e aumenta il contrasto del testo.
  *
+ * Ritorna anche l'ImageData prodotta: il servizio OCR la usa per costruire
+ * la cv.Mat senza una seconda lettura dei pixel (quando non servono
+ * upscale/padding/split sul crop).
+ *
  * @param {HTMLCanvasElement} canvas — modificato in place
- * @returns {HTMLCanvasElement}
+ * @returns {{canvas: HTMLCanvasElement, imageData: ImageData|null}}
  */
-export function applyColorCompensation(canvas) {
+export function applyColorCompensationWithData(canvas) {
   const w = canvas.width;
   const h = canvas.height;
-  if (w <= 0 || h <= 0) return canvas;
-  const ctx = canvas.getContext('2d');
+  if (w <= 0 || h <= 0) return { canvas, imageData: null };
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
   const total = w * h;
   const hist = new Uint32Array(256);
-  const gray = new Float32Array(total);
+  // Livelli di grigio in Uint8Array (non Float32): metà memoria e metà
+  // traffico in cache nella passata di stretch.
+  const gray = new Uint8Array(total);
   for (let i = 0, p = 0; i < d.length; i += 4, p++) {
     // max channel (equivalente a np.max(axis=2) su BGR)
     const g = (d[i] > d[i + 1])
       ? (d[i] > d[i + 2] ? d[i] : d[i + 2])
       : (d[i + 1] > d[i + 2] ? d[i + 1] : d[i + 2]);
     gray[p] = g;
-    hist[Math.min(255, Math.round(g))]++;
+    hist[g]++;
   }
   const lo = percentileFromHist(hist, total, 0.01);
   const hi = percentileFromHist(hist, total, 0.99);
-  if (hi - lo <= 20) return canvas; // poco contrasto: lascia com'è
+  if (hi - lo <= 20) return { canvas, imageData: null }; // poco contrasto: lascia com'è
 
   const scale = 255 / (hi - lo);
   for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-    const g = Math.min(255, Math.max(0, Math.round((gray[p] - lo) * scale)));
+    let g = (gray[p] - lo) * scale;
+    g = g < 0 ? 0 : (g > 255 ? 255 : g | 0);
     d[i] = g;
     d[i + 1] = g;
     d[i + 2] = g;
     d[i + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
-  return canvas;
+  return { canvas, imageData: img };
+}
+
+/**
+ * Color compensation (compatibilità): modifica il canvas in place.
+ * @param {HTMLCanvasElement} canvas
+ * @returns {HTMLCanvasElement}
+ */
+export function applyColorCompensation(canvas) {
+  return applyColorCompensationWithData(canvas).canvas;
 }
 
 /**
@@ -102,7 +123,7 @@ function upscaleIfSmall(canvas) {
   const c = document.createElement('canvas');
   c.width = canvas.width * f;
   c.height = h * f;
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(canvas, 0, 0, c.width, c.height);
@@ -119,7 +140,7 @@ function padMinHeight(canvas) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = MIN_OCR_HEIGHT;
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(canvas, 0, addTop);
@@ -139,14 +160,14 @@ function splitSiteFallback(canvas) {
   const left = document.createElement('canvas');
   left.width = Math.round(lw);
   left.height = h;
-  left.getContext('2d').drawImage(canvas, 0, 0, lw, h, 0, 0, lw, h);
+  left.getContext('2d', { willReadFrequently: true }).drawImage(canvas, 0, 0, lw, h, 0, 0, lw, h);
 
   const rx = Math.max(0, mid - OCR_OVERLAP);
   const rw = w - rx;
   const right = document.createElement('canvas');
   right.width = Math.round(rw);
   right.height = h;
-  right.getContext('2d').drawImage(canvas, rx, 0, rw, h, 0, 0, rw, h);
+  right.getContext('2d', { willReadFrequently: true }).drawImage(canvas, rx, 0, rw, h, 0, 0, rw, h);
   return [left, right];
 }
 
@@ -164,7 +185,7 @@ function splitSiteFallback(canvas) {
 function splitWhitespace(canvas) {
   const w = canvas.width;
   const h = canvas.height;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const data = ctx.getImageData(0, 0, w, h).data;
 
   // testo per colonna (canale max, come in valutazione: gray = max(R,G,B))
@@ -218,7 +239,7 @@ function splitWhitespace(canvas) {
     const c = document.createElement('canvas');
     c.width = e - s;
     c.height = h;
-    c.getContext('2d').drawImage(canvas, s, 0, e - s, h, 0, 0, e - s, h);
+    c.getContext('2d', { willReadFrequently: true }).drawImage(canvas, s, 0, e - s, h, 0, 0, e - s, h);
     out.push(c);
   }
   return out;
@@ -229,12 +250,14 @@ function splitWhitespace(canvas) {
  * color-comp → upscale → padding → split.
  *
  * @param {HTMLCanvasElement} canvas — il canvas da preparare
- * @returns {{ subCanvases: HTMLCanvasElement[], split: boolean }}
+ * @returns {{ subCanvases: HTMLCanvasElement[], split: boolean, imageData: ImageData|null }}
  */
 export function prepareCropForOCR(canvas) {
-  const entry = { subCanvases: [], split: false };
+  const entry = { subCanvases: [], split: false, imageData: null };
 
-  let base = applyColorCompensation(canvas);
+  const comp = applyColorCompensationWithData(canvas);
+  let base = comp.canvas;
+  const beforeGeometry = base;
   base = upscaleIfSmall(base);
   base = padMinHeight(base);
 
@@ -244,6 +267,9 @@ export function prepareCropForOCR(canvas) {
     entry.subCanvases = subs;
   } else {
     entry.subCanvases = [base];
+    // Nessuna modifica geometrica: l'ImageData della color-compensation
+    // descrive esattamente il canvas finale (una lettura dei pixel in meno).
+    if (base === beforeGeometry && comp.imageData) entry.imageData = comp.imageData;
   }
 
   return entry;
@@ -260,34 +286,37 @@ export function prepareCropForOCR(canvas) {
  * @returns {{ subCanvases: HTMLCanvasElement[], split: boolean }}
  */
 export function prepareRowForOCR(canvas) {
-  let base = applyColorCompensation(canvas);
+  const comp = applyColorCompensationWithData(canvas);
+  let base = comp.canvas;
+  const beforeGeometry = base;
   base = upscaleIfSmall(base);
   base = padMinHeight(base);
-  return { subCanvases: [base], split: false };
+  return {
+    subCanvases: [base],
+    split: false,
+    imageData: (base === beforeGeometry && comp.imageData) ? comp.imageData : null,
+  };
 }
 
 /**
  * Prepara un batch di frammenti per OCR.
  *
- * @param {Array} batch — array di frammenti con .canvas (e .rowCanvas per v5)
- * @returns {Array} — subMap con { fragIndex, subCanvases, rowCanvases, split }
+ * I canvas di RIGA non vengono preparati qui: la preparazione è costosa
+ * (passata sui pixel) e va fatta solo per le righe che verranno davvero
+ * riconosciute (politica row-assist) e una sola volta per l'intero run
+ * (cache nel servizio OCR). Vengono restituiti i riferimenti ai canvas di
+ * riga originali (`rowKeys`), uno per riga condivisa dal frammento.
+ *
+ * @param {Array} batch — array di frammenti con .canvas (e .rowCanvas)
+ * @returns {Array} — subMap con { fragIndex, subCanvases, rowKeys, split }
  */
 export function prepareBatchForOCR(batch) {
-  // Il crop della riga è CONDIVISO tra i frammenti dello stesso item
-  // (stesso oggetto canvas): la preparazione va fatta UNA volta per riga.
-  const rowCache = new Map();
   return batch.map((f, idx) => {
     const prepared = prepareCropForOCR(f.canvas);
-    // v5: anche il crop della riga intera (preparazione dedicata, niente split)
-    let rowCanvases = [];
-    if (f.rowCanvas) {
-      let cached = rowCache.get(f.rowCanvas);
-      if (!cached) {
-        cached = prepareRowForOCR(f.rowCanvas).subCanvases;
-        rowCache.set(f.rowCanvas, cached);
-      }
-      rowCanvases = cached;
-    }
-    return { fragIndex: idx, ...prepared, rowCanvases };
+    return {
+      fragIndex: idx,
+      ...prepared,
+      rowKeys: f.rowCanvas ? [f.rowCanvas] : [],
+    };
   });
 }

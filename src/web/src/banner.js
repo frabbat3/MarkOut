@@ -12,23 +12,31 @@ export function initGitHubStars() {
   const el = document.getElementById('ghStarCount');
   if (!el) return;
 
-  fetch('https://api.github.com/repos/frabbat3/MarkOut')
-    .then(r => { if (!r.ok) throw new Error('github api'); return r.json(); })
-    .then(d => {
-      const n = Number(d.stargazers_count) || 0;
-      el.textContent = n >= 1000
-        ? (n / 1000).toFixed(1).replace('.0', '') + 'k'
-        : String(n);
-      // Nome accessibile allineato al testo visibile (Lighthouse label-content-name)
-      const btn = el.closest('.gh-star-btn');
-      if (btn) {
-        const it = document.documentElement.lang === 'it';
-        btn.setAttribute('aria-label', it
-          ? `Metti una stella a MarkOut su GitHub — ${n} ${n === 1 ? 'stella' : 'stelle'}`
-          : `Star MarkOut on GitHub — ${n} star${n === 1 ? '' : 's'}`);
-      }
-    })
-    .catch(() => { el.textContent = ''; });
+  const load = () => {
+    fetch('https://api.github.com/repos/frabbat3/MarkOut')
+      .then(r => { if (!r.ok) throw new Error('github api'); return r.json(); })
+      .then(d => {
+        const n = Number(d.stargazers_count) || 0;
+        el.textContent = n >= 1000
+          ? (n / 1000).toFixed(1).replace('.0', '') + 'k'
+          : String(n);
+        // Nome accessibile allineato al testo visibile (Lighthouse label-content-name)
+        const btn = el.closest('.gh-star-btn');
+        if (btn) {
+          const it = document.documentElement.lang === 'it';
+          btn.setAttribute('aria-label', it
+            ? `Metti una stella a MarkOut su GitHub — ${n} ${n === 1 ? 'stella' : 'stelle'}`
+            : `Star MarkOut on GitHub — ${n} star${n === 1 ? '' : 's'}`);
+        }
+      })
+      .catch(() => { el.textContent = ''; });
+  };
+  // Richiesta esterna non critica: dopo il load e in idle (non blocca l'LCP).
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(load, { timeout: 3000 });
+  } else {
+    setTimeout(load, 1000);
+  }
 }
 
 /* ─── Service Worker (cache modelli/WASM) ───
@@ -37,12 +45,45 @@ export function initGitHubStars() {
  * lo scope è la root del sito (il file sta in dist/sw.js).
  */
 export function registerServiceWorker() {
-  if (!import.meta.env.PROD) return;
   if (!('serviceWorker' in navigator)) return;
+
+  if (!import.meta.env.PROD) {
+    // In sviluppo NON si registra il SW, ma un SW rimasto da una preview/
+    // build sullo stesso origin (es. localhost:8080) continuerebbe a servire
+    // moduli vecchi dalla Cache Storage (es. PDF.js 4 mescolato al worker 6).
+    // Lo disattiviamo e svuotiamo le cache; se controlla ancora la pagina,
+    // ricarichiamo una volta sola per staccarlo.
+    (async () => {
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        if (regs.length) {
+          await Promise.all(regs.map(r => r.unregister()));
+          console.warn('[SW] Development service worker removed:', regs.length);
+        }
+        if (typeof caches !== 'undefined') {
+          const keys = await caches.keys();
+          if (keys.length) {
+            await Promise.all(keys.map(k => caches.delete(k)));
+            console.warn('[SW] Development caches cleared:', keys.length);
+          }
+        }
+        const key = 'markout-dev-sw-reload';
+        if (navigator.serviceWorker.controller && !sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, '1');
+          location.reload();
+        } else if (!navigator.serviceWorker.controller) {
+          sessionStorage.removeItem(key);
+        }
+      } catch (err) {
+        console.warn('[SW] Development SW cleanup failed:', err);
+      }
+    })();
+    return;
+  }
 
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js')
-      .catch(err => console.warn('[SW] registrazione fallita:', err));
+      .catch(err => console.warn('[SW] registration failed:', err));
   });
 }
 

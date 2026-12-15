@@ -24,6 +24,7 @@ import { IS_MOBILE } from '../config/device.js';
 import { setSessionInfo } from './state.js';
 import { warmup } from '../domain/wordGlue.js';
 import { trackCanvasReleased, logMem, updateRunPhase } from './diagnostics.js';
+import { perfReset, perfLog } from './perf.js';
 
 /* ─── PDF editabile (tab "Edit highlights") ───
  * Dopo una run il documento pdf.js resta in memoria per permettere
@@ -65,6 +66,7 @@ export async function reprocessPages(pdf, editedBoxes, onlyPages) {
   const dirty = [...onlyPages].sort((a, b) => a - b);
   if (!dirty.length) return;
   console.log(`[EDITOR] Re-processing pages: ${dirty.join(',')}`);
+  perfReset();
 
   // 1) Rimuovi i frammenti delle pagine da rielaborare (canvas inclusi)
   for (const f of cropData) {
@@ -174,6 +176,7 @@ export async function processPDF(pdf, options = {}) {
   resetCropData();
   resetPageData();
   resetEditorPages();
+  perfReset(); // contatori per fase: riepilogo a fine run (console)
 
   const editedBoxes = options.editedBoxes || null;
 
@@ -203,6 +206,10 @@ export async function processPDF(pdf, options = {}) {
       delete f.rowCanvas;
     }
   }
+
+  // Riepilogo per fase (YOLO · detection layout · crop · recognition):
+  // è la misura con cui si valutano le ottimizzazioni dell'inferenza.
+  perfLog('[PERF]');
 }
 
 /**
@@ -240,7 +247,7 @@ async function neuralPipeline(pdf, totalPages, editedBoxes) {
   }
 
   // Rilascia YOLO — libera memoria GPU
-  unloadModel();
+  await unloadModel();
 
   if (!cropData.length) {
     await releasePaddleOCR(); // no-op se mai caricato
@@ -348,7 +355,7 @@ async function neuralPipelineMobile(pdf, totalPages, editedBoxes) {
   }
 
   // Rilascia i modelli — libera memoria WASM/GPU per l'upload successivo
-  unloadModel();
+  await unloadModel();
   await releasePaddleOCR();
   logMem('[MOBILE] Modelli rilasciati');
 
@@ -599,7 +606,7 @@ async function processPage(pdf, pageNum, providedBoxes) {
  * intatti: Copia/Scarica continuano a funzionare.
  */
 export async function releaseRunMemory() {
-  try { unloadModel(); } catch (e) { console.warn('[MEM] unloadModel:', e.message); }
+  try { await unloadModel(); } catch (e) { console.warn('[MEM] unloadModel:', e.message); }
   try { await releasePaddleOCR(); } catch (e) { console.warn('[MEM] releasePaddleOCR:', e.message); }
   try {
     if (!DEBUG) {

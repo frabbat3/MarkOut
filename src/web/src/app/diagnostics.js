@@ -54,7 +54,7 @@ export function logMem(label) {
     ? `${(performance.memory.usedJSHeapSize / 1048576).toFixed(0)}MB`
     : 'n/a';
   const t = (typeof performance !== 'undefined') ? (performance.now() / 1000).toFixed(1) : '?';
-  console.log(`[MEM] ${label} — canvas vivi: ${_liveCount} (${(_liveBytes / 1048576).toFixed(1)}MB), JS heap: ${heap}, t=${t}s`);
+  console.log(`[MEM] ${label} — live canvases: ${_liveCount} (${(_liveBytes / 1048576).toFixed(1)}MB), JS heap: ${heap}, t=${t}s`);
 }
 
 /* ─── Tracciamento run (sessionStorage) ─── */

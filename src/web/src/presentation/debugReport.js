@@ -21,8 +21,11 @@ import {
   VERTICAL_X_OVERLAP_RATIO, COLUMN_OVERLAP_MIN, SMALL_BOX_MIN_W_RATIO,
   SMALL_BOX_MIN_H_RATIO, UNCOVERED_MIN_SCORE, PADDLEOCR_VERSION,
   MAX_OCR_WIDTH, MIN_OCR_HEIGHT, OCR_OVERLAP,
-  MODEL_FILE,
+  REC_GROUP_MAX_ITEMS, REC_GROUP_MAX_RATIO, REC_GROUP_MAX_PX,
+  REC_ROW_ASSIST, MODEL_FILE,
 } from '../config/pipeline.js';
+import { perfReportLines } from '../app/perf.js';
+import { getRecStats } from '../services/ocrService.js';
 import { IS_MOBILE, DEVICE_MEMORY_GB, YOLO_MODEL_SIZE, RENDER_DPI, RENDER_MAX_DIM } from '../config/device.js';
 import { currentFile, pageData, cropData, session } from '../app/state.js';
 import { prepareDetRows, assignBoxesToRows, detLineHeight, keyOfDet } from '../domain/layout/rowAssignment.js';
@@ -118,6 +121,18 @@ export function buildDebugReport(file, frags, pages) {
   push(`  VERTICAL_GAP_THRESHOLD=${VERTICAL_GAP_THRESHOLD} X_OVERLAP=${VERTICAL_X_OVERLAP_RATIO} · COLUMN_OVERLAP_MIN=${COLUMN_OVERLAP_MIN}`);
   push(`  SMALL_BOX_MIN_W=${SMALL_BOX_MIN_W_RATIO} H=${SMALL_BOX_MIN_H_RATIO} · UNCOVERED_MIN_SCORE=${UNCOVERED_MIN_SCORE}`);
   push(`  OCR: MAX_OCR_WIDTH=${MAX_OCR_WIDTH} MIN_OCR_HEIGHT=${MIN_OCR_HEIGHT} OVERLAP=${OCR_OVERLAP}`);
+  push(`  OCR batch rec: maxItems=${REC_GROUP_MAX_ITEMS} ratio=${REC_GROUP_MAX_RATIO} budget=${REC_GROUP_MAX_PX}px · row-assist=${REC_ROW_ASSIST}`);
+
+  // ── Performance per fase (misure reali del run) ──
+  const perfLines = perfReportLines();
+  if (perfLines.length) push('', ...perfLines);
+  const rs = getRecStats();
+  if (rs.crops) {
+    const padding = rs.paddedPx > 0 ? (1 - rs.idealPx / rs.paddedPx) : 0;
+    push(`  recognition: ${rs.crops} input · ${rs.groups} gruppi · ` +
+      `Σ n·maxW ${(rs.paddedPx / 1e6).toFixed(3)} Mpx (padding +${(padding * 100).toFixed(0)}%) · ` +
+      `righe OCR ${rs.rows}${rs.rowsSkipped ? ` · righe evitate ${rs.rowsSkipped}` : ''}`);
+  }
 
   // ── Sezione per pagina ──
   for (const pd of pages) {

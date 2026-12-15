@@ -15,6 +15,9 @@ import {
   OCR_CHUNK_MAX,
   OCR_CROP_MAX_W,
   OCR_CROP_MIN_H,
+  OCR_REC_GROUP_MAX_ITEMS,
+  OCR_REC_GROUP_MAX_RATIO,
+  OCR_REC_GROUP_MAX_PX,
 } from './device.js';
 
 export const DPI = RENDER_DPI;              // 300 — identico su desktop e mobile (stessa resa)
@@ -70,9 +73,32 @@ export const CROP_MIN_H = OCR_CROP_MIN_H;
 
 /* ─── OCR batch ─── */
 // Canvases processati per chunk (~200ms cad.): desktop 4 · mobile 2
+// (usato solo come limite dei sub-canvas di uno stesso frammento)
 export const OCR_BATCH_CHUNK_SIZE = OCR_CHUNK_MAX;
 // Cap massimo del batch di frammenti in runOcrOnFragments: desktop 48 · mobile 24
 export const OCR_MAX_BATCH_SIZE = OCR_FRAGMENT_BATCH_MAX;
+
+/* ─── Batching rec (gruppi per larghezza) ───
+ * Vedi domain/ocr/recBatching.js: il costo per crop è proporzionale alla
+ * larghezza di input del modello, quindi i crop vengono ordinati per
+ * larghezza e raggruppati per fasce entro un budget di memoria.
+ */
+export const REC_GROUP_MAX_ITEMS = OCR_REC_GROUP_MAX_ITEMS;
+export const REC_GROUP_MAX_RATIO = OCR_REC_GROUP_MAX_RATIO;
+export const REC_GROUP_MAX_PX = OCR_REC_GROUP_MAX_PX;
+
+/* ─── Row assist (OCR della riga di detection) ───
+ * 'always' — ogni frammento riconosce anche la RIGA intera e ne allinea il
+ *            testo (qualità massima: CER 0.160 · EM 45% sul dataset di
+ *            valutazione del repo).
+ * 'auto'   — la riga viene riconosciuta solo se lo score del frammento è
+ *            < REC_ROW_ASSIST_SCORE_MIN (il recognition è insicuro).
+ *            Costo: `auto` con soglia 0.95 evita ~57% delle righe OCR
+ *            (≈ −30% del tempo OCR) al prezzo di CER 0.162 · EM 43%
+ *            (misure su data/ocr_valuation, 181 crop trascritti a mano).
+ */
+export const REC_ROW_ASSIST = 'always';
+export const REC_ROW_ASSIST_SCORE_MIN = 0.95;
 
 /* ─── Post-GapTree split ─── */
 export const SPLIT_VERTICAL_GAP_RATIO = 3; // × lineHeight

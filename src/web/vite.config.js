@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { copyFileSync, mkdirSync, existsSync, createReadStream } from 'fs';
+import { copyFileSync, mkdirSync, existsSync, createReadStream, readdirSync, unlinkSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -79,6 +79,11 @@ const ORT_WASM_FILES = [
   'ort-wasm-simd-threaded.wasm',
   'ort-wasm-simd-threaded.jsep.wasm',
   'ort-wasm-simd-threaded.asyncify.wasm',
+  // onnxruntime-web >= 1.31 carica un wrapper .mjs che risolve il .wasm
+  // accanto a sé (wasmPaths puntano alla root del sito).
+  'ort-wasm-simd-threaded.mjs',
+  'ort-wasm-simd-threaded.jsep.mjs',
+  'ort-wasm-simd-threaded.asyncify.mjs',
 ];
 
 export default defineConfig({
@@ -104,16 +109,16 @@ export default defineConfig({
 
     configureServer(server) {
       const wasmDir = resolve(__dirname, 'node_modules/onnxruntime-web/dist');
-      const wasmRe = /\/(ort-wasm-.+\.wasm)(\?.*)?$/;
+      const wasmRe = /\/(ort-wasm-.+\.(?:wasm|mjs))(\?.*)?$/;
 
       server.middlewares.use((req, res, next) => {
         const url = req.url || '';
-        const m = wasmRe.exec(url);
+        const m = wasmRe.exec(url.split('?')[0]);
         if (m) {
           const filePath = resolve(wasmDir, m[1]);
           console.log('[vite] WASM request:', url, '->', filePath);
           if (existsSync(filePath)) {
-            res.setHeader('Content-Type', 'application/wasm');
+            res.setHeader('Content-Type', m[1].endsWith('.wasm') ? 'application/wasm' : 'text/javascript');
             createReadStream(filePath).pipe(res);
             return;
           }
@@ -130,7 +135,7 @@ export default defineConfig({
       const modelSrc = resolve(__dirname, 'HT_detector_v7.9.onnx');
       if (existsSync(modelSrc)) {
         copyFileSync(modelSrc, resolve(dstDir, 'HT_detector_v7.9.onnx'));
-        console.log('Copiato HT_detector_v7.9.onnx -> dist/');
+        console.log('Copied HT_detector_v7.9.onnx -> dist/');
       }
 
       const wasmSrcDir = resolve(__dirname, 'node_modules/onnxruntime-web/dist');
@@ -138,9 +143,23 @@ export default defineConfig({
         const src = resolve(wasmSrcDir, file);
         if (existsSync(src)) {
           copyFileSync(src, resolve(dstDir, file));
-          console.log('Copiato ' + file + ' -> dist/');
+          console.log('Copied ' + file + ' -> dist/');
         } else {
-          console.warn('WASM file non trovato: ' + file);
+          console.warn('WASM file not found: ' + file);
+        }
+      }
+
+      // I bundle ORT referenziano anche gli asset hashati emessi da
+      // Vite/Rolldown in dist/assets/. Noi serviamo UNA sola copia stabile
+      // dalla root (ort.env.wasm.wasmPaths = getOrtWasmBase()): rimuoviamo
+      // i duplicati per non spedire ~65 MB inutili.
+      const assetsDir = resolve(dstDir, 'assets');
+      if (existsSync(assetsDir)) {
+        for (const name of readdirSync(assetsDir)) {
+          if (/^ort-wasm-.*\.(?:wasm|mjs)$/.test(name)) {
+            unlinkSync(resolve(assetsDir, name));
+            console.log('Removed duplicate WASM:', name);
+          }
         }
       }
     }

@@ -23,6 +23,7 @@ import {
   COLUMN_LAYOUT,
   UNCOVERED_MIN_SCORE,
 } from '../../config/pipeline.js';
+import { perfAdd, perfNow } from '../../app/perf.js';
 
 /**
  * Assegna ogni box YOLO alla regione più specifica (area minima)
@@ -103,12 +104,12 @@ export function logRegions(keptRegions, gaptreeResult, yoloBoxes) {
     const itemDetail = items.map((b, idx) =>
       `D${idx}(${b.x1.toFixed(0)},${b.y1.toFixed(0)}→${b.x2.toFixed(0)},${b.y2.toFixed(0)})`
     ).join(', ');
-    console.log(`[LAYOUT] Regione: x=${region.x1.toFixed(0)}-${region.x2.toFixed(0)} y=${region.y1.toFixed(0)}-${region.y2.toFixed(0)} items=${items.length} yolo=${yoloIndices.length}`);
+    console.log(`[LAYOUT] Region: x=${region.x1.toFixed(0)}-${region.x2.toFixed(0)} y=${region.y1.toFixed(0)}-${region.y2.toFixed(0)} items=${items.length} yolo=${yoloIndices.length}`);
     if (itemDetail) console.log(`  items: ${itemDetail}`);
     if (yoloDetail) console.log(`  yolo:  ${yoloDetail}`);
   }
   const scartate = gaptreeResult.length - keptRegions.length;
-  console.log(`[LAYOUT] Regioni tenute: ${keptRegions.length}${scartate > 0 ? `, scartate: ${scartate}` : ''}`);
+  console.log(`[LAYOUT] Regions kept: ${keptRegions.length}${scartate > 0 ? `, discarded: ${scartate}` : ''}`);
 }
 
 /**
@@ -587,11 +588,11 @@ export function splitRegionsByVerticalGap(elements, lineHeight, yoloBoxes) {
 
     for (const sub of subRegions) result.push(sub);
 
-    console.log(`[LAYOUT] Regione [${el.x1.toFixed(0)},${el.y1.toFixed(0)}-${el.x2.toFixed(0)},${el.y2.toFixed(0)}] spezzata in ${groups.length} sotto-regioni (gap >${MIN_GAP}px)`);
+    console.log(`[LAYOUT] Region [${el.x1.toFixed(0)},${el.y1.toFixed(0)}-${el.x2.toFixed(0)},${el.y2.toFixed(0)}] split into ${groups.length} sub-regions (gap >${MIN_GAP}px)`);
   }
 
   if (changed) {
-    console.log(`[LAYOUT] Divisione verticale: ${elements.length} → ${result.length} elementi`);
+    console.log(`[LAYOUT] Vertical split: ${elements.length} → ${result.length} elements`);
   }
   return changed ? result : elements;
 }
@@ -632,10 +633,18 @@ export async function clusterAndOrderBoxes(
     console.log(`[NATIVE] Page ${pageNum}: ${allDetRects.length} text lines from PDF content`);
   } else if (pageCanvas && detModel && cv) {
     try {
-      const results = await detModel.predict(cv, [cv.imread(pageCanvas)], {
+      // La detection gira una volta per pagina con evidenziature: il
+      // preprocess (imread → resize interno) e il run del modello sono
+      // misurati separatamente (il modello det costa quanto qualche crop rec).
+      const tDetPrep = perfNow();
+      const detInput = [cv.imread(pageCanvas)];
+      perfAdd('ocr.det.imread', perfNow() - tDetPrep);
+      const tDet = perfNow();
+      const results = await detModel.predict(cv, detInput, {
         boxThresh: 0.3,
         unclipRatio: 1.5,
       });
+      perfAdd('ocr.det.run', perfNow() - tDet);
       const detBoxes = results[0]?.boxes || [];
       allDetRects = detBoxes.map(d => ({
         x1: Math.min(...d.poly.map(p => p[0])),
@@ -693,7 +702,7 @@ export async function clusterAndOrderBoxes(
   const slopes = valid.map(b => b.slope).filter(v => Number.isFinite(v) && Math.abs(v) < 0.35);
   const pageSlope = slopes.length ? median(slopes) : 0;
   if (Math.abs(pageSlope) > 0.001) {
-    console.log(`[LAYOUT] Page ${pageNum}: skew stimato ${(Math.atan(pageSlope) * 180 / Math.PI).toFixed(2)}°`);
+    console.log(`[LAYOUT] Page ${pageNum}: estimated skew ${(Math.atan(pageSlope) * 180 / Math.PI).toFixed(2)}°`);
   }
 
   // 3. GapTree: raggruppa detection in regioni di layout.
@@ -726,7 +735,7 @@ export async function clusterAndOrderBoxes(
   let gaptreeResult;
   if (detectionsForGapTree.length) {
     gaptreeResult = gapTreeMergeAndOrder(detectionsForGapTree, pageWidth, pageHeight);
-    console.log(`[LAYOUT] GapTree pagina ${pageNum}: ${detectionsForGapTree.length} detection → ${gaptreeResult.length} regioni`);
+    console.log(`[LAYOUT] GapTree page ${pageNum}: ${detectionsForGapTree.length} detections → ${gaptreeResult.length} regions`);
   } else {
     gaptreeResult = [];
   }
@@ -748,7 +757,7 @@ export async function clusterAndOrderBoxes(
 
   if (uncoveredYOLOs.length) {
     for (const uy of uncoveredYOLOs) {
-      console.log(`[LAYOUT] YOLO scoperto: [${uy.x1.toFixed(0)},${uy.y1.toFixed(0)}-${uy.x2.toFixed(0)},${uy.y2.toFixed(0)}] w=${(uy.x2 - uy.x1).toFixed(0)} h=${(uy.y2 - uy.y1).toFixed(0)}`);
+      console.log(`[LAYOUT] Uncovered YOLO: [${uy.x1.toFixed(0)},${uy.y1.toFixed(0)}-${uy.x2.toFixed(0)},${uy.y2.toFixed(0)}] w=${(uy.x2 - uy.x1).toFixed(0)} h=${(uy.y2 - uy.y1).toFixed(0)}`);
     }
   }
 
@@ -758,7 +767,7 @@ export async function clusterAndOrderBoxes(
   if (MERGE_VERTICAL_TOUCHING && allElements.length >= 2) {
     const merged = mergeAllElements(allElements);
     if (merged.length !== allElements.length) {
-      console.log(`[LAYOUT] Merge YOLO scoperti: ${allElements.length} → ${merged.length} elementi`);
+      console.log(`[LAYOUT] Merged uncovered YOLO: ${allElements.length} → ${merged.length} elements`);
       allElements = merged;
     }
   }

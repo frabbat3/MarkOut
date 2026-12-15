@@ -90,20 +90,62 @@ export function alignFragmentToRow(fragText, rowText) {
   const tol = Math.max(1, Math.round(F.length * 0.1));
   const minLen = Math.max(1, F.length - tol);
   const maxLen = F.length + tol;
+  if (R.length < minLen) return none;
 
-  // Finestra scorrevole su R con lunghezza in [lenF−tol, lenF+tol]:
-  // trova il segmento di riga più simile al frammento.
-  let best = null;
-  for (let start = 0; start < R.length; start++) {
-    const maxEnd = Math.min(R.length, start + maxLen);
-    for (let end = start + minLen; end <= maxEnd; end++) {
-      const d = editDistance(R.slice(start, end), F);
-      if (!best || d < best.d) {
-        best = { start, end, d };
-        if (d === 0) break;
-      }
+  // Fast path (O(R)): il frammento è una sottostringa esatta della riga
+  // collassata. È il caso più frequente e prima costava O(R·L²·F²).
+  const exactAt = R.indexOf(F);
+  if (exactAt !== -1) {
+    const i0 = indexMap[exactAt];
+    const i1 = indexMap[exactAt + F.length - 1] + 1;
+    return { text: fragText, rowText, rowStart: i0, rowEnd: i1, used: true };
+  }
+
+  // Semi-global edit distance (O(F·R)): dp[i][j] = edit distance tra F[:i]
+  // e una QUALSIASI sottostringa di R che termina a j (prefisso di R
+  // gratuito: dp[0][j] = 0). start[i][j] traccia l'inizio della finestra.
+  // Sostituisce la ricerca esaustiva di tutte le finestre con Levenshtein
+  // completa (O(R·L²·F²)).
+  const m = F.length;
+  const n = R.length;
+  let prev = new Int32Array(n + 1);
+  let cur = new Int32Array(n + 1);
+  let prevStart = new Int32Array(n + 1);
+  let curStart = new Int32Array(n + 1);
+  for (let j = 0; j <= n; j++) { prev[j] = 0; prevStart[j] = j; }
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    curStart[0] = 0;
+    const fi = F.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const subCost = fi === R.charCodeAt(j - 1) ? 0 : 1;
+      // Ordine di preferenza a parità: sub, delete, insert (deterministico)
+      let bestV = prev[j - 1] + subCost;
+      let bestSt = prevStart[j - 1];
+      const del = prev[j] + 1;
+      if (del < bestV) { bestV = del; bestSt = prevStart[j]; }
+      const ins = cur[j - 1] + 1;
+      if (ins < bestV) { bestV = ins; bestSt = curStart[j - 1]; }
+      cur[j] = bestV;
+      curStart[j] = bestSt;
     }
-    if (best && best.d === 0) break;
+    let tmp = prev; prev = cur; cur = tmp;
+    tmp = prevStart; prevStart = curStart; curStart = tmp;
+  }
+
+  // Scegli la finestra con (d, start, end) minimi tra quelle che rispettano
+  // i limiti di lunghezza [lenF−tol, lenF+tol] (stessa semantica del loop
+  // precedente).
+  let best = null;
+  for (let end = 1; end <= n; end++) {
+    const start = prevStart[end];
+    const span = end - start;
+    if (span < minLen || span > maxLen || start < 0 || start >= end) continue;
+    const d = prev[end];
+    if (!best || d < best.d || (d === best.d && (start < best.start ||
+        (start === best.start && end < best.end)))) {
+      best = { start, end, d };
+    }
   }
 
   // Righe di guardia: nessun allineamento trovato, distacco troppo alto,

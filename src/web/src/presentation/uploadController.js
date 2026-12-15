@@ -146,7 +146,7 @@ async function processFile(f) {
       syncBoxEditor();
       completed = true;
     } catch (err) {
-      console.error('[PIPELINE] Errore elaborazione:', err);
+      console.error('[PIPELINE] Processing error:', err);
       try { await pdf.destroy(); } catch (e) { /* noop */ }
       setEditablePdf(null);
       hideAll();
@@ -154,7 +154,7 @@ async function processFile(f) {
       error.classList.remove('hidden');
     }
   } catch (err) {
-    console.error('[PDF] Errore apertura:', err);
+    console.error('[PDF] Open error:', err);
     hideAll();
     errorMsg.textContent = err.message || 'Could not read the PDF.';
     error.classList.remove('hidden');

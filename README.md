@@ -192,7 +192,7 @@ MarkOut builds on excellent open-source projects:
 
 ## Getting started
 
-**Prerequisites:** [Node.js](https://nodejs.org/) ≥ 20 and npm.
+**Prerequisites:** [Node.js](https://nodejs.org/) ≥ 22.13 and npm.
 
 ```bash
 # Clone the repository

@@ -56,23 +56,37 @@ initWebgpuToggle();
  * quando la pipeline mostra comunque il progresso. La barra GPU
  * si aggiorna in quel momento.
  */
-setTimeout(async () => {
+function scheduleYoloPreload() {
   if (IS_MOBILE) {
-    console.log('[YOLO] Mobile: precarico modelli saltato per risparmiare memoria (load al primo upload)');
+    console.log('[YOLO] Mobile: model preload skipped to save memory (loaded on first upload)');
     return;
   }
-  try {
-    await loadModel();
-    if (DEBUG) console.log('[YOLO] Modello pre-caricato con successo');
-    updateAcceleratorBadge(getProvider());
-    setSessionInfo({ yoloProvider: getProvider() });
-  } catch (err) {
-    console.warn('[YOLO] Pre-load failed (will load on upload):', err);
-  }
-}, 300);
+  const run = async () => {
+    try {
+      await loadModel();
+      if (DEBUG) console.log('[YOLO] Model preloaded successfully');
+      updateAcceleratorBadge(getProvider());
+      setSessionInfo({ yoloProvider: getProvider() });
+    } catch (err) {
+      console.warn('[YOLO] Pre-load failed (will load on upload):', err);
+    }
+  };
+  // Non competere con il caricamento iniziale/LCP: parte a pagina pronta,
+  // quando il browser è idle (fallback: 800 ms dopo load).
+  const start = () => {
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 2500 });
+    } else {
+      setTimeout(run, 800);
+    }
+  };
+  if (document.readyState === 'complete') start();
+  else window.addEventListener('load', start, { once: true });
+}
+scheduleYoloPreload();
 
 if (DEBUG) {
-  console.log('[MarkOut] Pronto — modalita DEBUG');
+  console.log('[MarkOut] Ready — DEBUG mode');
 } else {
-  console.log('[MarkOut] Pronto');
+  console.log('[MarkOut] Ready');
 }

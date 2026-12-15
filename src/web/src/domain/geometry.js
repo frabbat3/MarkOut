@@ -341,7 +341,7 @@ export function downscaleForOcr(canvas, maxW = CROP_MAX_W, force = false) {
   const c = document.createElement('canvas');
   c.width = maxW;
   c.height = Math.max(1, Math.round(nh));
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(canvas, 0, 0, c.width, c.height);
@@ -376,7 +376,7 @@ export function extractCropCanvas(srcCanvas, box, padding = 2) {
     const c = document.createElement('canvas');
     c.width = sx2 - sx1;
     c.height = sy2 - sy1;
-    const ctx = c.getContext('2d');
+    const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(srcCanvas, sx1, sy1, sx2 - sx1, sy2 - sy1, 0, 0, c.width, c.height);
@@ -386,7 +386,7 @@ export function extractCropCanvas(srcCanvas, box, padding = 2) {
 
   const c = document.createElement('canvas');
   c.width = x2 - x1; c.height = y2 - y1;
-  c.getContext('2d').drawImage(srcCanvas, x1, y1, x2 - x1, y2 - y1, 0, 0, x2 - x1, y2 - y1);
+  c.getContext('2d', { willReadFrequently: true }).drawImage(srcCanvas, x1, y1, x2 - x1, y2 - y1, 0, 0, x2 - x1, y2 - y1);
   trackCanvasCreated(c);
   return downscaleForOcr(c);
 }
@@ -511,7 +511,7 @@ export function extractDeskewedCropCanvas(srcCanvas, box, slope = 0, padding = 2
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(p.w));
   c.height = Math.max(1, Math.ceil(p.h));
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.setTransform(1, -p.s, 0, 1, p.dx, p.dy);

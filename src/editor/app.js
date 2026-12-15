@@ -92,7 +92,7 @@ async function loadModel() {
         // ogni singolo nodo, non come preferenza mista.
         // NOTA: alcuni nodi Resize falliscono su JSEP, quindi
         // per ora usiamo solo WASM.
-        console.log('WebGPU disponibile ma il modello richiede WASM per compatibilità');
+        console.log('WebGPU available but the model requires WASM for compatibility');
       }
     } catch (e) {
       // WebGPU non disponibile
@@ -103,10 +103,10 @@ async function loadModel() {
       graphOptimizationLevel: 'all',
     });
 
-    console.log('Modello ONNX caricato con successo (provider: WASM)');
+    console.log('ONNX model loaded successfully (provider: WASM)');
     return state.rtSession;
   } catch (e) {
-    console.error('Impossibile caricare il modello ONNX:', e);
+    console.error('Could not load the ONNX model:', e);
     throw e;
   } finally {
     state.rtLoading = false;
@@ -394,14 +394,14 @@ async function autoProcessAllPdfs() {
             `[${i + 1}/${state.sourcePdfs.length}] ${pdfName} — ${msg}`);
         });
         processed++;
-        console.log(`Elaborato: ${result.folder} (${result.total_detections} box)`);
+        console.log(`Processed: ${result.folder} (${result.total_detections} boxes)`);
       } catch (e) {
         if (e.message === 'annullato') {
           setStatus('elaborazione annullata');
           break;
         }
         errors++;
-        console.error(`Errore su ${pdfName}:`, e);
+        console.error(`Error on ${pdfName}:`, e);
         setStatus(`errore su ${pdfName}`, 'error');
         // Continua col prossimo
       }
@@ -1019,9 +1019,9 @@ async function initEditor() {
 
   // Carica il modello ONNX in background (dopo che l'UI è pronta)
   loadModel().then(() => {
-    console.log('Modello ONNX caricato, pronto per elaborazione');
+    console.log('ONNX model loaded, ready for processing');
   }).catch(err => {
-    console.warn('Impossibile caricare il modello ONNX:', err);
+    console.warn('Could not load the ONNX model:', err);
   });
 
   if (state.folders.length > 0) {
@@ -1034,7 +1034,7 @@ async function initEditor() {
 
   // Nessuna cartella processata → controlla se ci sono PDF sorgente
   if (state.sourcePdfs.length > 0) {
-    console.log(`Trovati ${state.sourcePdfs.length} PDF da elaborare automaticamente`);
+    console.log(`Found ${state.sourcePdfs.length} PDFs to process automatically`);
     // Pre-carica il modello e poi avvia elaborazione automatica
     setStatus('caricamento modello IA…', 'saving');
     try {

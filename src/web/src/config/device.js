@@ -124,6 +124,23 @@ export const OCR_CHUNK_MAX = IS_MOBILE ? 2 : 4;
 export const OCR_CROP_MAX_W = 1024;   // larghezza max crop (mobile)
 export const OCR_CROP_MIN_H = 40;     // altezza testo minima dopo il downscale
 
+/* ─── Batching del recognition (OCR) ───
+ * Il costo dell'OCR è dominato dal tensore di uscita del rec model
+ * [n, larghezza/8, classi] che il runtime scarica a ogni run: dipende da
+ * n · maxW (larghezza massima del gruppo), non dal numero di run.
+ * Da qui il budget n·maxW per gruppo:
+ *   byte_uscita ≈ n·maxW · classi/8 · 4  →  4096 px ≈ 38 MB per run (desktop)
+ * Su mobile il budget è più basso (heap condiviso, picco dimezzato).
+ * Misurato su data/ocr_valuation (362 input reali): raggruppare per fasce di
+ * larghezza riduce Σ n·maxW da 0.301 a 0.227 Mpx (−25%) a parità di risultati.
+ */
+/** Elementi massimi per gruppo rec (allineato al batch del motore rec). */
+export const OCR_REC_GROUP_MAX_ITEMS = IS_MOBILE ? 8 : 16;
+/** Spread massimo (maxW/minW) dentro un gruppo: meno padding inutile. */
+export const OCR_REC_GROUP_MAX_RATIO = 1.25;
+/** Budget n·maxW per gruppo (px) → ~38 MB di uscita su desktop, ~19 MB su mobile. */
+export const OCR_REC_GROUP_MAX_PX = IS_MOBILE ? 2048 : 4096;
+
 /* ─── Politica GPU ─── */
 
 /**

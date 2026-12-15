@@ -254,7 +254,7 @@ Compila i file ottimizzati e avvia il server di preview:
 
 ## Requisiti
 
-- **Node.js** ≥ 18
+- **Node.js** ≥ 22.13
 - **npm** ≥ 9
 - Un browser moderno con supporto **WebAssembly** (Chrome, Firefox, Edge, Safari 16+)
 

@@ -19,6 +19,8 @@ import { MODEL_FILE, INPUT_NAME, OUTPUT_NAME, CONF_THRES, MODEL_SIZE } from '../
 import { shouldTryWebgpu as deviceAllowsWebgpu } from '../config/device.js';
 import { preprocessYOLO, decodeYOLO, boxesToOrig } from '../domain/yolo.js';
 import { mergeOverlappingBoxes, filterSmallBoxes } from '../domain/geometry.js';
+import { perfAdd, perfNow } from '../app/perf.js';
+import { getOrtWasmBase } from '../config/ortPaths.js';
 
 let _session = null;
 let _modelPromise = null;
@@ -37,16 +39,18 @@ export function getProvider() {
 }
 
 /**
- * Scarica il modello ONNX esplicitamente (cache:'reload' → bypassa la
- * cache del service worker) e VALIDA i byte: un modello corrotto o
- * troncato (es. copia parziale in Cache Storage) fa fallire WebGPU e WASM
+ * Scarica il modello ONNX passando dal service worker (network-first con
+ * cache validata) e VALIDA comunque i byte lato client: un modello corrotto
+ * o troncato (es. copia parziale in Cache Storage) fa fallire WebGPU e WASM
  * con "protobuf parsing failed" senza un vero motivo.
  * ONNX è protobuf: il primo byte di un modello valido è 0x08 (tag del
  * campo) e l'header inizia con 08 07 12 07 (producer "pytorch").
  * @returns {Promise<Uint8Array>}
  */
 async function fetchModelBytes() {
-  const res = await fetch(MODEL_FILE, { cache: 'reload' });
+  // NB: niente cache:'reload' — bypasserebbe il SW (e quindi la cache
+  // validata, oltre all'offline). La validazione dei byte resta qui sotto.
+  const res = await fetch(MODEL_FILE);
   if (!res.ok) {
     throw new Error(`Model not reachable (HTTP ${res.status}): check that the server is running and serves ${MODEL_FILE}`);
   }
@@ -78,6 +82,29 @@ function shouldTryWebgpu() {
 }
 
 /**
+ * Chiede un adapter WebGPU preferendo la GPU ad alte prestazioni.
+ * Sui portatili con GPU duale `requestAdapter()` senza opzioni può
+ * restituire la integrata: l'inferenza (YOLO + OCR) gira poi 2-4× più
+ * lenta senza alcun motivo. Il flag è solo una preferenza: se il browser
+ * non lo supporta resta il default.
+ * @returns {Promise<GPUAdapter|null>}
+ */
+async function requestAdapter() {
+  if (typeof navigator === 'undefined' || !navigator.gpu) return null;
+  try {
+    return await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  } catch (e) {
+    console.warn('[YOLO] requestAdapter(high-performance) failed:', e.message);
+  }
+  try {
+    return await navigator.gpu.requestAdapter();
+  } catch (e) {
+    console.warn('[YOLO] requestAdapter failed:', e.message);
+    return null;
+  }
+}
+
+/**
  * Prova ad allocare un piccolo buffer WebGPU per verificare
  * che l'adapter funzioni prima di caricare il modello.
  * @param {GPUAdapter} adapter
@@ -106,9 +133,8 @@ async function probeWebgpuDevice(adapter) {
  * @returns {Promise<boolean>}
  */
 export async function probeWebgpu() {
-  if (typeof navigator === 'undefined' || !navigator.gpu) return false;
   try {
-    const adapter = await navigator.gpu.requestAdapter();
+    const adapter = await requestAdapter();
     if (!adapter) return false;
     return probeWebgpuDevice(adapter);
   } catch (e) {
@@ -127,7 +153,7 @@ async function loadOrtModule() {
   if (tryWebgpu) {
     console.log('[YOLO] WebGPU available, trying…');
     try {
-      adapter = await navigator.gpu.requestAdapter();
+      adapter = await requestAdapter();
       if (adapter) {
         // Probe per verificare che il device sia veramente funzionante
         webgpuValid = await probeWebgpuDevice(adapter);
@@ -148,6 +174,7 @@ async function loadOrtModule() {
       const ort = await import('onnxruntime-web/webgpu');
       ort.env.logLevel = 'error';
       ort.env.wasm.numThreads = 1;
+      ort.env.wasm.wasmPaths = getOrtWasmBase();
       ort.env.webgpu = ort.env.webgpu || {};
       ort.env.webgpu.adapter = adapter;
 
@@ -176,6 +203,7 @@ async function loadOrtModule() {
     const ort = await import('onnxruntime-web/wasm');
     ort.env.logLevel = 'error';
     ort.env.wasm.numThreads = 1;
+    ort.env.wasm.wasmPaths = getOrtWasmBase();
 
     const modelBytes = await fetchModelBytes();
     // Su macchine con poca memoria la creazione della sessione con
@@ -246,22 +274,25 @@ export async function loadModel() {
  * Rilascia il modello YOLO e libera la memoria GPU.
  * Dopo questa chiamata, loadModel() ricaricherà il modello.
  */
-export function unloadModel() {
-  if (_session) {
-    try {
-      // WebGPU EP non ha sempre dispose(): la guardia evita falsi errori
-      if (typeof _session.dispose === 'function') {
-        _session.dispose();  // rilascia risorse WebGPU/WASM
-      }
-    } catch (e) {
-      console.warn('[YOLO] Dispose error:', e.message);
-    }
-    _session = null;
-  }
+export async function unloadModel() {
+  const session = _session;
+  _session = null;
   _modelPromise = null;
   _ort = null;
   _provider = null;
   _forceWasm = false;  // resetta per il prossimo caricamento
+  if (session) {
+    try {
+      // ORT >= 1.30: InferenceSession espone release(); versioni precedenti dispose().
+      if (typeof session.release === 'function') {
+        await session.release();
+      } else if (typeof session.dispose === 'function') {
+        await session.dispose();
+      }
+    } catch (e) {
+      console.warn('[YOLO] Release error:', e.message);
+    }
+  }
   console.log('[YOLO] Model released');
 }
 
@@ -274,16 +305,25 @@ export function unloadModel() {
 export async function runYOLOInference(pageCanvas) {
   const ort = await loadOrtModule();
   const session = await loadModel();
+
+  // Il preprocess (canvas → tensor CHW) è la parte CPU-side dell'inferenza:
+  // misurata a parte dall'run del modello per sapere dove si perde tempo.
+  const tPrep = perfNow();
   const prep = preprocessYOLO(pageCanvas);
   const inputTensor = new ort.Tensor('float32', prep.tensorArr, [1, 3, MODEL_SIZE, MODEL_SIZE]);
+  perfAdd('yolo.preprocess', perfNow() - tPrep);
 
+  const tRun = perfNow();
   const results = await session.run({ [INPUT_NAME]: inputTensor });
+  perfAdd('yolo.run', perfNow() - tRun);
   const rawData = results[OUTPUT_NAME].data;
 
+  const tDecode = perfNow();
   let boxes = boxesToOrig(
     decodeYOLO(rawData, CONF_THRES),
     prep.scale, prep.padX, prep.padY
   );
+  perfAdd('yolo.decode', perfNow() - tDecode);
 
   const rawBoxes = boxes.slice();
   // Filtra prima i box piccoli, poi merge: così l'array finale

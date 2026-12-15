@@ -10,12 +10,15 @@
   },
   "dependencies": {
     "@paddleocr/paddleocr-js": "^0.4.2",
-    "onnxruntime-web": "^1.22.0",
-    "pdfjs-dist": "^4.5.136"
+    "onnxruntime-web": "^1.31.1",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
-    "vite": "^6.4.1",
-    "ws": "^8.21.3"
+    "vite": "^8.4.4",
+    "ws": "^8.23.2"
+  },
+  "engines": {
+    "node": ">=22.13.0"
   },
   "license": "AGPL-3.0",
   "description": "Privacy-first PDF highlight extractor: highlighted text to LLM-ready Markdown, 100% in the browser.",
